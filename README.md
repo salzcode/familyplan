@@ -23,7 +23,7 @@ The Sheet must stay shared as **Anyone with the link → Viewer**.
 
 ## Photos
 
-The right side shows a photo from the shared Google Photos album, changing every hour. Only portrait photos that already fit the box are used, so nothing gets awkwardly cropped. To change the album, edit `ALBUM` in `photo.py`.
+The right side shows a photo from the shared Google Photos album, changing every 15 minutes, with the newest 15 album photos shown about half the time (NEW_COUNT and NEW_SHARE_PCT in photo.py). Only portrait photos that already fit the box are used, so nothing gets awkwardly cropped. To change the album, edit `ALBUM` in `photo.py`.
 
 ## Shabbat
 
