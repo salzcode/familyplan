@@ -5,10 +5,16 @@ on:
     # 6 am-10 pm in both EST and EDT; the "awake" job below drops the extra hour either side.
     - cron: "*/15 0-3,10-23 * * *"
   workflow_dispatch:
+    inputs:
+      chain:
+        description: "Started by the previous run (keeps the 15-minute rhythm; skips the night)"
+        type: boolean
+        default: false
   push:
     branches: [main]
 permissions:
   contents: write
+  actions: write   # lets the "next" job start the following run
 concurrency:
   group: render
   cancel-in-progress: true
@@ -22,7 +28,7 @@ jobs:
         name: Only 6 am-10 pm Eastern (manual runs and pushes always go)
         run: |
           h=$(TZ=America/New_York date +%-H)
-          if [ "${{ github.event_name }}" != "schedule" ] || { [ "$h" -ge 6 ] && [ "$h" -lt 22 ]; }; then
+          if { [ "${{ github.event_name }}" != "schedule" ] && [ "${{ inputs.chain }}" != "true" ]; } || { [ "$h" -ge 6 ] && [ "$h" -lt 22 ]; }; then
             echo "go=true" >> "$GITHUB_OUTPUT"; echo "Eastern hour $h: rendering"
           else
             echo "go=false" >> "$GITHUB_OUTPUT"; echo "Eastern hour $h: night, skipping"
@@ -56,3 +62,19 @@ jobs:
           git add plan.png
           git commit -qm "Render $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" display
+
+  # Waits until just after the next quarter hour, then starts this workflow again, so the display
+  # (and its photo) refreshes every 15 minutes without relying on GitHub's schedule, which often skips runs.
+  # A new run cancels a waiting one (concurrency above), so there is only ever one chain.
+  # To stop it: Actions -> Render display image -> "..." -> Disable workflow.
+  next:
+    needs: [awake, render]
+    if: ${{ !cancelled() }}   # after a success, a failure or a skipped night run, but not when a newer run replaced this one
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for the next quarter hour
+        run: sleep $(( 900 - $(date +%s) % 900 + 60 ))
+      - name: Start the next render
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run "${{ github.workflow }}" --repo "${{ github.repository }}" --ref main -f chain=true

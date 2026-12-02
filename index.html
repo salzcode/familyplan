@@ -326,13 +326,13 @@ function render(D){
 function showError(msg){
   screen.innerHTML=`<div class="msg">${icon("clue",56)}<div>Couldn't read the family sheet</div><div style="font-size:14px;font-weight:700">${esc(msg)}</div></div>`;
 }
-/* Shabbat: from an hour before candle lighting until havdalah, show a full-screen photo with the times.
+/* Shabbat: from Friday SHABBAT_START_HOUR (Eastern) until havdalah on Saturday, show a full-screen photo with the times.
    shabbat.json and photo_wide.png are made by photo.py in the GitHub Action (Hebcal times). */
-const SHABBAT_LEAD_MIN = 60;
+const SHABBAT_START_HOUR = 16;   // Friday 4 pm
 function shabbatNow(sh){
   if(!sh||!sh.candles||!sh.havdalah) return false;
-  const t=Date.now(), c=new Date(sh.candles).getTime(), h=new Date(sh.havdalah).getTime();
-  return t>=c-SHABBAT_LEAD_MIN*60000 && t<h;
+  const P=nowParts(), h=new Date(sh.havdalah).getTime();
+  return (P.wd===5 && P.hour>=SHABBAT_START_HOUR) || (P.wd===6 && Date.now()<h);
 }
 function renderShabbat(sh,wideOK){
   const tm=d=>new Date(d).toLocaleTimeString("en-US",{timeZone:TIME_ZONE,hour:"numeric",minute:"2-digit"}).replace(/\s?([AP])M/,(m,a)=>" "+a.toLowerCase()+"m");

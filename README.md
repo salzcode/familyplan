@@ -27,11 +27,11 @@ The right side shows a photo from the shared Google Photos album, changing every
 
 ## Shabbat
 
-From an hour before candle lighting until havdalah, the display switches to a full-screen landscape photo from the album with a "Shabbat Shalom" box: the parasha, candle lighting and havdalah. The times come from Hebcal for Atlanta; change `HEBCAL_GEONAMEID` in `photo.py` for another city, and `SHABBAT_LEAD_MIN` in `index.html` to change the lead time.
+From Friday 4 pm Eastern until havdalah on Saturday, the display switches to a full-screen landscape photo from the album (a new one every 15 minutes) with a "Shabbat Shalom" box: the parasha, candle lighting and havdalah. The times come from Hebcal for Atlanta; change HEBCAL_GEONAMEID in photo.py for another city, and SHABBAT_START_HOUR in index.html to change the start.
 
 ## SenseCraft HMI
 
-The GitHub Action **Render display image** runs every 15 minutes. It picks a photo, screenshots the page at 800×480, snaps it to the six colors, and publishes the result to:
+The GitHub Action **Render display image** runs every 15 minutes (it restarts itself each quarter hour, with the schedule as a backup). It picks a photo, screenshots the page at 800×480, snaps it to the six colors, and publishes the result to:
 
 `https://raw.githubusercontent.com/salzcode/familyplan/display/plan.png`
 
