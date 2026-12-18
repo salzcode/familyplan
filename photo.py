@@ -16,6 +16,7 @@ FACE_MODEL = "face_detection_yunet_2023mar.onnx"   # downloaded by the GitHub jo
 ALBUM = "https://photos.app.goo.gl/VMJ2V5y3sFzX3j5z9"
 TZ = ZoneInfo("America/New_York")
 HEBCAL_GEONAMEID = 4180439          # Atlanta, GA — change for a different city (geonames.org id)
+ZOOM_OUT = 1.2   # 20% more room around the faces
 PANEL = (262, 364)                  # weekday photo box
 WIDE = (800, 480)                   # Shabbat full screen
 CHANGE_EVERY_MINUTES = 15           # a new photo every render
@@ -82,7 +83,7 @@ def crop_box(w, h, faces, size):
     fits_top = (h - head) / 0.9 * aspect               # faces low in the photo: zoom in further so heads still reach the top
     if fits_top < cw:
         cw = max(need, fits_top, full * 0.25)
-    cw = min(cw, full); ch = cw / aspect
+    cw = min(cw * ZOOM_OUT, full); ch = cw / aspect
     if fx1 - fx0 <= cw:
         cx = (fx0 + fx1) / 2
     else:
