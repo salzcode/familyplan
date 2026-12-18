@@ -23,15 +23,15 @@ The Sheet must stay shared as **Anyone with the link → Viewer**.
 
 ## Photos
 
-The right side shows a photo from the shared Google Photos album, changing every 15 minutes, with the newest 15 album photos shown about half the time (NEW_COUNT and NEW_SHARE_PCT in photo.py). Only portrait photos that already fit the box are used, so nothing gets awkwardly cropped. To change the album, edit `ALBUM` in `photo.py`.
+The right side shows a photo from the shared Google Photos album, a different one every 15 minutes. Every photo in the album is used, with no preference for newer ones. Each photo is cropped around the faces in it (OpenCV face finder), keeping every face in frame with a little space above the tallest head; if no face is found it falls back to a centered crop that favors the top. To change the album, edit ALBUM in photo.py.
 
 ## Shabbat
 
-From Friday 4 pm Eastern until havdalah on Saturday, the display switches to a full-screen landscape photo from the album (a new one every 15 minutes) with a "Shabbat Shalom" box: the parasha, candle lighting and havdalah. The times come from Hebcal for Atlanta; change HEBCAL_GEONAMEID in photo.py for another city, and SHABBAT_START_HOUR in index.html to change the start.
+From Friday 4 pm Eastern until havdalah on Saturday, the display switches to a full-screen photo from the album (a new one every 15 minutes; landscape photos about 80% of the time because they fit the screen best, set by WIDE_SHARE_PCT in photo.py) with a "Shabbat Shalom" box: the parasha, candle lighting and havdalah. The times come from Hebcal for Atlanta; change HEBCAL_GEONAMEID in photo.py for another city, and SHABBAT_START_HOUR in index.html to change the start.
 
 ## SenseCraft HMI
 
-The GitHub Action **Render display image** runs every 15 minutes (it restarts itself each quarter hour, with the schedule as a backup). It picks a photo, screenshots the page at 800×480, snaps it to the six colors, and publishes the result to:
+The GitHub Action **Render display image** runs every 15 minutes (it restarts itself each quarter hour, with the schedule as a backup). It picks a photo, screenshots the page at 800×480, snaps it to the six colors, and publishes the result to: Overnight, from 10:30 pm to 6:30 am Eastern, it doesn't render, so the image stays the same to save the display's battery.
 
 `https://raw.githubusercontent.com/salzcode/familyplan/display/plan.png`
 

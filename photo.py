@@ -2,24 +2,25 @@
 #   photo.png       262x364 portrait photo for the right-hand panel (weekdays)
 #   photo_wide.png  800x480 landscape photo for the full-screen Shabbat view
 #   shabbat.json    this week's candle-lighting / havdalah times from Hebcal
-# Only photos whose shape already fits the frame are used, so nothing gets awkwardly cropped.
-# A different photo is chosen every 15 minutes (each render), and the newest album photos get extra screen time.
-# If anything fails, the page falls back gracefully.
-import io, json, re, sys, urllib.request
+# Every photo in the album is used. Each photo is cropped around the faces in it (OpenCV YuNet face finder),
+# so heads are kept whole and a little space is left above the tallest one; with no faces found (or no
+# face model) it falls back to a centered crop that favors the top.
+# A different photo is chosen every 15 minutes (each render). The Shabbat screen picks landscape photos most
+# of the time because they fill the 800x480 screen best. If anything fails, the page falls back gracefully.
+import io, json, os, re, sys, urllib.request
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from PIL import Image, ImageEnhance, ImageOps
 
+FACE_MODEL = "face_detection_yunet_2023mar.onnx"   # downloaded by the GitHub job
 ALBUM = "https://photos.app.goo.gl/VMJ2V5y3sFzX3j5z9"
 TZ = ZoneInfo("America/New_York")
 HEBCAL_GEONAMEID = 4180439          # Atlanta, GA — change for a different city (geonames.org id)
 PANEL = (262, 364)                  # weekday photo box
 WIDE = (800, 480)                   # Shabbat full screen
-PORTRAIT_RATIOS = (0.55, 0.90)      # width/height range that fits the panel well
-LANDSCAPE_RATIOS = (1.30, 2.00)     # width/height range that fits the full screen well
 CHANGE_EVERY_MINUTES = 15           # a new photo every render
-NEW_COUNT = 15                      # the newest photos in the album count as "new" (the album is oldest-first, so these are the last ones)
-NEW_SHARE_PCT = 50                  # percent of 15-minute slots that pick from the new photos
+LANDSCAPE_MIN_RATIO = 1.30          # width/height at or above this counts as a wide photo
+WIDE_SHARE_PCT = 80                 # percent of Shabbat slots that pick a wide photo (the rest pick from the whole album)
 PALETTE = [(0,0,0),(255,255,255),(208,32,26),(242,197,0),(28,138,60),(27,79,191)]
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36"}
 
@@ -44,23 +45,77 @@ def dither(img):
     pal.putpalette(flat + flat[:3] * (256 - len(PALETTE)))
     return img.quantize(palette=pal, dither=Image.Dither.FLOYDSTEINBERG).convert("RGB")
 
-def make(photos, ratios, size, out, salt):
-    fits = [p for p in photos if ratios[0] <= p[1] / p[2] <= ratios[1]]
-    print(f"{out}: {len(fits)} of {len(photos)} photos fit {size[0]}x{size[1]}")
-    if not fits:
-        return
-    slot = int(datetime.now(TZ).timestamp() // (60 * CHANGE_EVERY_MINUTES))
-    newest = {p[0] for p in photos[-NEW_COUNT:]}
-    fresh = [p for p in fits if p[0] in newest]
-    pool = fresh if fresh and (slot * 37) % 100 < NEW_SHARE_PCT else fits
-    url = pool[(slot * 7919 + salt) % len(pool)][0]
-    print(f"{out}: slot {slot}, {len(fresh)} new photos fit, picking from {'new' if pool is fresh else 'all'} ({len(pool)})")
-    img = Image.open(io.BytesIO(get(url + "=w1600-h1600")))
+def find_faces(img):
+    """Face boxes (x, y, w, h) in img's pixels, biggest first. Faces far in the background are dropped."""
+    try:
+        import cv2, numpy as np
+    except ImportError:
+        return []
+    if not os.path.exists(FACE_MODEL):
+        return []
+    scale = min(1.0, 960 / max(img.size))   # YuNet is quick and accurate at about this size
+    small = img.resize((round(img.width * scale), round(img.height * scale))) if scale < 1 else img
+    bgr = cv2.cvtColor(np.array(small), cv2.COLOR_RGB2BGR)
+    det = cv2.FaceDetectorYN.create(FACE_MODEL, "", small.size, 0.7, 0.3, 5000)
+    _, found = det.detect(bgr)
+    if found is None:
+        return []
+    faces = sorted(([float(v) / scale for v in f[:4]] for f in found), key=lambda f: -f[2] * f[3])
+    big = faces[0][2]
+    return [f for f in faces if f[2] >= big * 0.35]   # people far in the background don't steer the crop
+
+def crop_box(w, h, faces, size):
+    """The crop (left, top, right, bottom) with the target's shape that keeps the faces in frame."""
+    aspect = size[0] / size[1]
+    cw = min(w, h * aspect); ch = cw / aspect          # the biggest crop that fits
+    if not faces:
+        left, top = (w - cw) / 2, (h - ch) * 0.2       # favor the top, where faces usually are
+        return (left, top, left + cw, top + ch)
+    # Framing priorities: 1) every face in the crop 2) faces at the top, with 10% of the
+    # frame as space above the highest head 3) the group centered left to right.
+    head = min(f[1] - f[3] * 0.3 for f in faces)       # top of the highest head (hair above the face box)
+    chin = max(f[1] + f[3] * 1.1 for f in faces)       # bottom of the lowest face
+    fx0 = min(f[0] - f[2] * 0.25 for f in faces); fx1 = max(f[0] + f[2] * 1.25 for f in faces)
+    need = min(cw, max(fx1 - fx0, (chin - head) / 0.9 * aspect))   # smallest crop that still holds every face
+    full = cw
+    cw = max(need, full * 0.4)                         # usually no closer than 40% of the frame (sharpness)
+    fits_top = (h - head) / 0.9 * aspect               # faces low in the photo: zoom in further so heads still reach the top
+    if fits_top < cw:
+        cw = max(need, fits_top, full * 0.25)
+    cw = min(cw, full); ch = cw / aspect
+    if fx1 - fx0 <= cw:
+        cx = (fx0 + fx1) / 2
+    else:
+        # the group is wider than the crop: slide across and keep the most (and biggest) faces whole
+        def score(left):
+            return sum(f[2] * f[3] for f in faces if f[0] >= left and f[0] + f[2] <= left + cw)
+        lefts = [max(0.0, min(w - cw, f[0] - f[2] * 0.3)) for f in faces] + \
+                [max(0.0, min(w - cw, f[0] + f[2] * 1.3 - cw)) for f in faces]
+        best = max(lefts, key=lambda l: (score(l), -abs(l + cw / 2 - (fx0 + fx1) / 2)))
+        cx = best + cw / 2
+    left = max(0.0, min(w - cw, cx - cw / 2))
+    top = max(0.0, min(h - ch, head - ch * 0.10))      # 10% of the frame above the highest head
+    return (left, top, left + cw, top + ch)
+
+def prepare(img, size):
     img = ImageOps.exif_transpose(img).convert("RGB")
-    img = ImageOps.fit(img, size, Image.Resampling.LANCZOS, centering=(0.5, 0.4))
-    img = ImageEnhance.Color(img).enhance(1.4)        # e-ink colors are muted; push them a bit
-    img = ImageEnhance.Contrast(img).enhance(1.15)
-    dither(img).save(out, optimize=True)
+    faces = find_faces(img)
+    box = crop_box(img.width, img.height, faces, size)
+    out = img.crop(tuple(round(v) for v in box)).resize(size, Image.Resampling.LANCZOS)
+    out = ImageEnhance.Color(out).enhance(1.4)         # e-ink colors are muted; push them a bit
+    out = ImageEnhance.Contrast(out).enhance(1.15)
+    return dither(out), faces, box
+
+def make(photos, size, out, salt, wide_pct=0):
+    """Pick this slot's photo from the whole album (wide_pct % of slots pick a landscape photo), crop it, save it."""
+    slot = int(datetime.now(TZ).timestamp() // (60 * CHANGE_EVERY_MINUTES))
+    wide = [p for p in photos if p[1] / p[2] >= LANDSCAPE_MIN_RATIO]
+    pool = wide if wide and (slot * 37) % 100 < wide_pct else photos
+    url = pool[(slot * 7919 + salt) % len(pool)][0]    # steps through the album in a shuffled-looking but stable order
+    done, faces, box = prepare(Image.open(io.BytesIO(get(url + "=w2000-h2000"))), size)
+    done.save(out)
+    print(f"{out}: slot {slot}, {len(photos)} photos ({len(wide)} wide), picked from {'wide' if pool is wide else 'all'} ({len(pool)}), "
+          f"{len(faces)} face(s), crop {[round(v) for v in box]}")
 
 def shabbat():
     now = datetime.now(TZ)
@@ -84,7 +139,7 @@ if __name__ == "__main__":
     try:
         photos = album_photos()
         print(f"found {len(photos)} photos in the album")
-        make(photos, PORTRAIT_RATIOS, PANEL, "photo.png", 0)
-        make(photos, LANDSCAPE_RATIOS, WIDE, "photo_wide.png", 3)
+        make(photos, PANEL, "photo.png", 0)
+        make(photos, WIDE, "photo_wide.png", 3, WIDE_SHARE_PCT)
     except Exception as e:
         print("photo skipped:", e, file=sys.stderr)

@@ -1,8 +1,8 @@
 name: Render display image
 on:
   schedule:
-    # Every 15 minutes, only 6 am-10 pm Eastern. GitHub schedules run in UTC, so these hours cover
-    # 6 am-10 pm in both EST and EDT; the "awake" job below drops the extra hour either side.
+    # Every 15 minutes, only 6:30 am-10:30 pm Eastern. GitHub schedules run in UTC, so these hours cover
+    # that window in both EST and EDT; the "awake" job below drops the extra time either side.
     - cron: "*/15 0-3,10-23 * * *"
   workflow_dispatch:
     inputs:
@@ -25,13 +25,13 @@ jobs:
       go: ${{ steps.t.outputs.go }}
     steps:
       - id: t
-        name: Only 6 am-10 pm Eastern (manual runs and pushes always go)
+        name: Only 6:30 am-10:30 pm Eastern (manual runs and pushes always go)
         run: |
-          h=$(TZ=America/New_York date +%-H)
-          if { [ "${{ github.event_name }}" != "schedule" ] && [ "${{ inputs.chain }}" != "true" ]; } || { [ "$h" -ge 6 ] && [ "$h" -lt 22 ]; }; then
-            echo "go=true" >> "$GITHUB_OUTPUT"; echo "Eastern hour $h: rendering"
+          m=$(( 10#$(TZ=America/New_York date +%H) * 60 + 10#$(TZ=America/New_York date +%M) ))
+          if { [ "${{ github.event_name }}" != "schedule" ] && [ "${{ inputs.chain }}" != "true" ]; } || { [ "$m" -ge 390 ] && [ "$m" -lt 1350 ]; }; then
+            echo "go=true" >> "$GITHUB_OUTPUT"; echo "Eastern minute-of-day $m: rendering"
           else
-            echo "go=false" >> "$GITHUB_OUTPUT"; echo "Eastern hour $h: night, skipping"
+            echo "go=false" >> "$GITHUB_OUTPUT"; echo "Eastern minute-of-day $m: night, keeping the last image"
           fi
   render:
     needs: awake
@@ -44,8 +44,11 @@ jobs:
           node-version: 20
       - name: Install Playwright
         run: npm install --no-save playwright@1.48.2 && npx playwright install --with-deps chromium
-      - name: Pick this hour's family photo
-        run: pip install pillow && python3 photo.py
+      - name: Pick this slot's family photo
+        run: |
+          pip install pillow opencv-python-headless numpy
+          curl -fsSL -o face_detection_yunet_2023mar.onnx https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx || echo "face model download failed; using the plain crop"
+          python3 photo.py
       - name: Screenshot the plan
         run: |
           python3 -m http.server 8000 >/dev/null 2>&1 &
