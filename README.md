@@ -38,3 +38,6 @@ The GitHub Action **Render display image** runs every 15 minutes (it restarts it
 In SenseCraft, the **New Canvas** design has a full-screen Image element that points at that URL. That design is assigned to Salzberg Display 1.
 
 `week.html` is the older Tue–Fri grid. It isn't connected to the Sheet.
+
+## Vacation mode
+`mode.json` controls it. `{"vacation": true}` shows only a full-screen photo (wide photos favored, face-aware crop), with no schedule and no Shabbat box. Set it to `false` (or delete the file) to go back to the schedule. The overnight pause (10:30 pm to 6:30 am) still applies.

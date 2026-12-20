@@ -347,6 +347,13 @@ let PHOTO_OK=false;
 async function load(){
   let sh=null; try{const r=await fetch("shabbat.json?t="+Date.now(),{cache:"no-store"}); if(r.ok) sh=await r.json()}catch(e){}
   const q=new URLSearchParams(location.search);
+  // Vacation mode (mode.json): just a full-screen photo, no schedule and no Shabbat box.
+  let vac=q.has("vacation"); try{const r=await fetch("mode.json?t="+Date.now(),{cache:"no-store"}); if(r.ok) vac=vac||!!(await r.json()).vacation}catch(e){}
+  if(vac){
+    screen.innerHTML=`<div class="shabbat">${(await imgOK("photo_wide.png"))?`<img src="photo_wide.png" alt="">`:""}</div>`;
+    try{await document.fonts.ready}catch(e){}
+    document.body.dataset.ready="1"; return;
+  }
   if(q.has("shabbat")||shabbatNow(sh)){
     renderShabbat(sh||{candles:new Date().toISOString(),havdalah:new Date(Date.now()+864e5).toISOString(),parasha:""},await imgOK("photo_wide.png"));
     try{await document.fonts.ready}catch(e){}
