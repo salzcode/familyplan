@@ -2,18 +2,23 @@
 #   photo.png       262x364 portrait photo for the right-hand panel (weekdays)
 #   photo_wide.png  800x480 landscape photo for the full-screen Shabbat view
 #   shabbat.json    this week's candle-lighting / havdalah times from Hebcal
-# Every photo in the album is used. Each photo is cropped around the faces in it (OpenCV YuNet face finder),
+# Every photo in both albums (ALBUMS below) is used. Each photo is cropped around the faces in it (OpenCV YuNet face finder),
 # so heads are kept whole and a little space is left above the tallest one; with no faces found (or no
 # face model) it falls back to a centered crop that favors the top.
 # A different photo is chosen every 15 minutes (each render). The Shabbat screen picks landscape photos most
 # of the time because they fill the 800x480 screen best. If anything fails, the page falls back gracefully.
-import io, json, os, re, sys, urllib.request
-from datetime import datetime, timedelta
+import hashlib, io, json, os, re, sys, urllib.parse, urllib.request
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from PIL import Image, ImageEnhance, ImageOps
 
 FACE_MODEL = "face_detection_yunet_2023mar.onnx"   # downloaded by the GitHub job
 ALBUM = "https://photos.app.goo.gl/VMJ2V5y3sFzX3j5z9"
+# This repo is public, so the second album's link lives in a GitHub Actions secret, never in the code.
+ALBUMS = [("Salz Frame Photos", ALBUM),
+          ("Panamobkin", os.environ.get("PANAMOBKIN_ALBUM", "").strip())]
+ONLY_ALBUM = "Panamobkin"           # show just this album...
+ONLY_UNTIL = date(2027, 1, 9)       # ...until this day starts (Eastern); from then on, all the albums are mixed
 TZ = ZoneInfo("America/New_York")
 HEBCAL_GEONAMEID = 4180439          # Atlanta, GA — change for a different city (geonames.org id)
 ZOOM_OUT = 1.2   # 20% more room around the faces
@@ -29,16 +34,84 @@ def get(url):
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as r:
         return r.read()
 
-def album_photos():
-    """[(url, width, height)] for every photo in the shared album."""
-    html = get(ALBUM).decode("utf-8", "ignore")
-    # Photo entries look like ["https://lh3.googleusercontent.com/pw/AP1Gcz...",4032,3024,...
-    seen, out = set(), []
-    for u, w, h in re.findall(r'\["(https://lh3\.googleusercontent\.com/pw/[^"]+)",(\d+),(\d+)', html):
-        w, h = int(w), int(h)
-        if u not in seen and w > 300 and h > 300:
-            seen.add(u); out.append((u, w, h))
+VIDEO = "76647426"   # Google marks the videos in an album with this
+
+def photo_entries(items):
+    """[(id, url, width, height)] from Google's list of album items, leaving out videos and anything tiny."""
+    out = []
+    for it in items or []:
+        try:
+            pid, (url, w, h) = it[0], it[1][:3]
+            if isinstance(it[-1], dict) and VIDEO in it[-1]:
+                continue
+            if url.startswith("https://lh3.googleusercontent.com/") and w > 300 and h > 300:
+                out.append((pid, url, w, h))
+        except (TypeError, ValueError, IndexError, AttributeError):
+            continue
     return out
+
+def next_page(key, auth, token):
+    """The album's next batch, from the same request the Google Photos page makes as you scroll."""
+    rpc = json.dumps([[["snAcKc", json.dumps([key, token, None, auth]), None, "generic"]]])
+    req = urllib.request.Request("https://photos.google.com/_/PhotosUi/data/batchexecute?rpcids=snAcKc&rt=c",
+                                 data=urllib.parse.urlencode({"f.req": rpc}).encode(), headers=UA)
+    with urllib.request.urlopen(req, timeout=30) as r:
+        text = r.read().decode("utf-8", "ignore")
+    for line in text.splitlines():
+        if line.startswith('[["wrb.fr","snAcKc"'):
+            return json.loads(json.loads(line)[0][2])
+    raise ValueError("no album data in the reply")
+
+def album_photos(link, name):
+    """[(id, url, width, height)] for every photo in a shared album. The album's web page lists only the first
+    batch (about 300); the rest come a batch at a time. Never print the link or its key: the logs are public."""
+    html = get(link).decode("utf-8", "ignore")
+    found, total = {}, None
+    try:
+        key, auth = re.search(r"id:'snAcKc'.*?request:\[\"([^\"]+)\",[^\]]*?\"([^\"]+)\"\]", html).groups()
+        data = json.loads(re.search(r"AF_initDataCallback\(\{key: 'ds:1', hash: '\d+', data:(.*?), sideChannel: \{\}\}\);</script>",
+                                    html, re.S).group(1))
+        try: total = data[3][21]                       # how many items Google says the album holds
+        except (TypeError, IndexError): pass
+        pages, used = 0, set()
+        while True:
+            pages += 1
+            for p in photo_entries(data[1]): found.setdefault(p[0], p)
+            token = data[2]
+            if not token or token in used or pages >= 100:
+                break
+            used.add(token)
+            data = next_page(key, auth, token)
+        print(f"{name}: found {len(found)} photos in {pages} page(s); Google lists {total} items")
+    except Exception as e:
+        # Google changed something, or a later batch failed: keep what we have, plus whatever the page itself shows
+        print(f"{name}: couldn't read the whole album ({type(e).__name__})", file=sys.stderr)
+        if not found:
+            for u, w, h in re.findall(r'\["(https://lh3\.googleusercontent\.com/pw/[^"]+)",(\d+),(\d+)', html):
+                if int(w) > 300 and int(h) > 300: found.setdefault(u, (u, u, int(w), int(h)))
+        print(f"{name}: using {len(found)} photos; Google lists {total} items")
+    return list(found.values())
+
+def all_photos():
+    """[(url, width, height)] from every album, in a fixed shuffled order so the albums are mixed together.
+    Before ONLY_UNTIL it's just ONLY_ALBUM, unless that album can't be read: then the others fill in."""
+    if datetime.now(TZ).date() < ONLY_UNTIL:
+        photos = merge([a for a in ALBUMS if a[0] == ONLY_ALBUM])
+        if photos:
+            print(f"showing only {ONLY_ALBUM} until {ONLY_UNTIL}")
+            return photos
+    return merge(ALBUMS)
+
+def merge(albums):
+    merged = {}
+    for name, link in albums:
+        if not link:
+            print(f"{name}: no link set, skipping"); continue
+        try:
+            for p in album_photos(link, name): merged.setdefault(p[0], p)
+        except Exception as e:                         # one album failing doesn't stop the other
+            print(f"{name}: skipped ({type(e).__name__})", file=sys.stderr)
+    return [p[1:] for p in sorted(merged.values(), key=lambda p: hashlib.sha1(p[0].encode()).digest())]
 
 def dither(img):
     pal = Image.new("P", (1, 1))
@@ -138,8 +211,8 @@ if __name__ == "__main__":
         try: step()
         except Exception as e: print("shabbat times skipped:", e, file=sys.stderr)
     try:
-        photos = album_photos()
-        print(f"found {len(photos)} photos in the album")
+        photos = all_photos()
+        print(f"found {len(photos)} photos in all")
         make(photos, PANEL, "photo.png", 0)
         make(photos, WIDE, "photo_wide.png", 3, WIDE_SHARE_PCT)
     except Exception as e:

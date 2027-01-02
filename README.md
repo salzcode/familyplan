@@ -23,7 +23,7 @@ The Sheet must stay shared as **Anyone with the link → Viewer**.
 
 ## Photos
 
-The right side shows a photo from the shared Google Photos album, a different one every 15 minutes. Every photo in the album is used, with no preference for newer ones. Each photo is cropped around the faces in it (OpenCV face finder), keeping every face in frame with a little space above the tallest head; if no face is found it falls back to a centered crop that favors the top. To change the album, edit ALBUM in photo.py.
+The right side shows a photo from two shared Google Photos albums mixed together (Salz Frame Photos and a Panamobkin trip album), a different one every 15 minutes. Every photo in both albums is used, with no preference for newer ones. Each photo is cropped around the faces in it (OpenCV face finder), keeping every face in frame with a little space above the tallest head; if no face is found it falls back to a centered crop that favors the top. To change the first album, edit ALBUM in photo.py. The second album's share link is private, so it's kept in the repository secret `PANAMOBKIN_ALBUM` (Settings → Secrets and variables → Actions); without it, only the first album is used. To show one album alone for a while, set ONLY_ALBUM and ONLY_UNTIL in photo.py (now: only Panamobkin through January 8, 2027). Videos are skipped. The render log shows how many photos each album gave.
 
 ## Shabbat
 
