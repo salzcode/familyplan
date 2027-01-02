@@ -2,12 +2,13 @@
 #   photo.png       262x364 portrait photo for the right-hand panel (weekdays)
 #   photo_wide.png  800x480 landscape photo for the full-screen Shabbat view
 #   shabbat.json    this week's candle-lighting / havdalah times from Hebcal
-# Every photo in both albums (ALBUMS below) is used. Each photo is cropped around the faces in it (OpenCV YuNet face finder),
+# Photos come from both albums (ALBUMS below), but only the ones with people in them (PEOPLE_ONLY). Each photo is cropped around the faces in it (OpenCV YuNet face finder),
 # so heads are kept whole and a little space is left above the tallest one; with no faces found (or no
 # face model) it falls back to a centered crop that favors the top.
-# A different photo is chosen every 15 minutes (each render). The Shabbat screen picks landscape photos most
+# A different photo is chosen every 5 minutes (each render). The Shabbat screen picks landscape photos most
 # of the time because they fill the 800x480 screen best. If anything fails, the page falls back gracefully.
-import hashlib, io, json, os, re, sys, urllib.parse, urllib.request
+import hashlib, io, json, os, re, sys, time, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from PIL import Image, ImageEnhance, ImageOps
@@ -19,12 +20,15 @@ ALBUMS = [("Salz Frame Photos", ALBUM),
           ("Panamobkin", os.environ.get("PANAMOBKIN_ALBUM", "").strip())]
 ONLY_ALBUM = "Panamobkin"           # show just this album...
 ONLY_UNTIL = date(2027, 1, 9)       # ...until this day starts (Eastern); from then on, all the albums are mixed
+PEOPLE_ONLY = True                  # show only photos where the face finder sees someone
+PEOPLE_FILE = "people.json"         # which photos have people; the GitHub job keeps it from one render to the next
+SCAN_SECONDS = 75                   # most time one render spends checking new photos; the next one carries on
 TZ = ZoneInfo("America/New_York")
 HEBCAL_GEONAMEID = 4180439          # Atlanta, GA — change for a different city (geonames.org id)
 ZOOM_OUT = 1.2   # 20% more room around the faces
 PANEL = (262, 364)                  # weekday photo box
 WIDE = (800, 480)                   # Shabbat full screen
-CHANGE_EVERY_MINUTES = 15           # a new photo every render
+CHANGE_EVERY_MINUTES = 5            # a new photo every render
 LANDSCAPE_MIN_RATIO = 1.30          # width/height at or above this counts as a wide photo
 WIDE_SHARE_PCT = 80                 # percent of Shabbat slots that pick a wide photo (the rest pick from the whole album)
 PALETTE = [(0,0,0),(255,255,255),(208,32,26),(242,197,0),(28,138,60),(27,79,191)]
@@ -113,11 +117,46 @@ def merge(albums):
             print(f"{name}: skipped ({type(e).__name__})", file=sys.stderr)
     return [p[1:] for p in sorted(merged.values(), key=lambda p: hashlib.sha1(p[0].encode()).digest())]
 
+def face_size(url):
+    """The biggest face's width as a share of the photo's longer side (0 = nobody found)."""
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(get(url + "=w960-h960")))).convert("RGB")
+    faces = find_faces(img)
+    return round(faces[0][2] / max(img.size), 4) if faces else 0
+
+def with_people(photos):
+    """Only the photos with people in them. Each photo is checked once and remembered in PEOPLE_FILE (under a
+    scrambled id). If nothing can be checked, every photo is used, so the display never goes blank."""
+    key = lambda p: hashlib.sha1(p[0].encode()).hexdigest()
+    try: known = json.load(open(PEOPLE_FILE))
+    except (OSError, ValueError): known = {}
+    new = [p for p in photos if key(p) not in known]
+    if new and can_find_faces():
+        stop, failed = time.time() + SCAN_SECONDS, 0
+        check = lambda p: face_size(p[0]) if time.time() < stop else None
+        with ThreadPoolExecutor(8) as pool:
+            jobs = {pool.submit(check, p): p for p in new}
+            for job in as_completed(jobs):
+                try: size = job.result()
+                except Exception: failed += 1; continue   # try it again next time
+                if size is not None: known[key(jobs[job])] = size
+        json.dump(known, open(PEOPLE_FILE, "w"))
+        print(f"checked {sum(key(p) in known for p in new)} of {len(new)} new photos for people ({failed} failed)")
+    people = [p for p in photos if known.get(key(p), 0) > 0]
+    print(f"{len(people)} of {len(photos)} photos have people in them")
+    return people or photos
+
 def dither(img):
     pal = Image.new("P", (1, 1))
     flat = [c for rgb in PALETTE for c in rgb]
     pal.putpalette(flat + flat[:3] * (256 - len(PALETTE)))
     return img.quantize(palette=pal, dither=Image.Dither.FLOYDSTEINBERG).convert("RGB")
+
+def can_find_faces():
+    try: import cv2
+    except ImportError: return False
+    try: cv2.setLogLevel(2)                            # errors only; it's chatty otherwise
+    except AttributeError: pass
+    return os.path.exists(FACE_MODEL)
 
 def find_faces(img):
     """Face boxes (x, y, w, h) in img's pixels, biggest first. Faces far in the background are dropped."""
@@ -213,6 +252,7 @@ if __name__ == "__main__":
     try:
         photos = all_photos()
         print(f"found {len(photos)} photos in all")
+        if PEOPLE_ONLY: photos = with_people(photos)
         make(photos, PANEL, "photo.png", 0)
         make(photos, WIDE, "photo_wide.png", 3, WIDE_SHARE_PCT)
     except Exception as e:

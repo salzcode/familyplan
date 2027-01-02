@@ -1,13 +1,13 @@
 name: Render display image
 on:
   schedule:
-    # Every 15 minutes, only 6:30 am-10:30 pm Eastern. GitHub schedules run in UTC, so these hours cover
+    # A backup for the "next" job below, which does the real 5-minute rhythm. Every 15 minutes, only 6:30 am-10:30 pm Eastern. GitHub schedules run in UTC, so these hours cover
     # that window in both EST and EDT; the "awake" job below drops the extra time either side.
     - cron: "*/15 0-3,10-23 * * *"
   workflow_dispatch:
     inputs:
       chain:
-        description: "Started by the previous run (keeps the 15-minute rhythm; skips the night)"
+        description: "Started by the previous run (keeps the 5-minute rhythm; skips the night)"
         type: boolean
         default: false
   push:
@@ -44,13 +44,29 @@ jobs:
           node-version: 20
       - name: Install Playwright
         run: npm install --no-save playwright@1.48.2 && npx playwright install --with-deps chromium
+      - name: Bring back the list of photos with people
+        uses: actions/cache/restore@v4
+        with:
+          path: people.json
+          key: people-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: people-
       - name: Pick this slot's family photo
+        id: photo
         env:
           PANAMOBKIN_ALBUM: ${{ secrets.PANAMOBKIN_ALBUM }}   # share link of the second album; kept out of this public repo
         run: |
           pip install pillow opencv-python-headless numpy
           curl -fsSL -o face_detection_yunet_2023mar.onnx https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx || echo "face model download failed; using the plain crop"
+          before=$(sha1sum people.json 2>/dev/null || true)
           python3 photo.py
+          [ "$before" = "$(sha1sum people.json 2>/dev/null || true)" ] || echo "people_changed=true" >> "$GITHUB_OUTPUT"
+      - name: Save the list of photos with people
+        if: steps.photo.outputs.people_changed == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: people.json
+          key: people-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Screenshot the plan
         run: |
           python3 -m http.server 8000 >/dev/null 2>&1 &
@@ -68,8 +84,8 @@ jobs:
           git commit -qm "Render $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" display
 
-  # Waits until just after the next quarter hour, then starts this workflow again, so the display
-  # (and its photo) refreshes every 15 minutes without relying on GitHub's schedule, which often skips runs.
+  # Waits until just after the next 5-minute mark, then starts this workflow again, so the display
+  # (and its photo) refreshes every 5 minutes without relying on GitHub's schedule, which often skips runs.
   # A new run cancels a waiting one (concurrency above), so there is only ever one chain.
   # To stop it: Actions -> Render display image -> "..." -> Disable workflow.
   next:
@@ -77,8 +93,8 @@ jobs:
     if: ${{ !cancelled() }}   # after a success, a failure or a skipped night run, but not when a newer run replaced this one
     runs-on: ubuntu-latest
     steps:
-      - name: Wait for the next quarter hour
-        run: sleep $(( 900 - $(date +%s) % 900 + 60 ))
+      - name: Wait for the next 5-minute mark
+        run: sleep $(( 300 - $(date +%s) % 300 + 5 ))
       - name: Start the next render
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
